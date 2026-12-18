@@ -105,7 +105,7 @@ def check_row(row):
 
 def main():
     if len(sys.argv) != 2:
-        print("Usage: python load_subtrajecten.py data/subtrajecten.csv")
+        print("Usage: python loader_data_subtrajecten.py data/subtrajecten.csv")
         sys.exit(1)
     path = sys.argv[1]
     good_rows = [] 
