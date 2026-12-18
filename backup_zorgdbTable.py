@@ -12,6 +12,7 @@ BACKUP_DIR_IN_CONTAINER = "/var/opt/mssql/backup"
 BACKUP_DIR = "backups"                             
 BLOB_CONTAINER = "sql-backups"
 
+# Adding logging to file and console, with timestamps
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
@@ -28,10 +29,12 @@ def run_backup(bak_name):
         "UID=sa;"
         f"PWD={os.getenv('SA_PASSWORD')};"
         "TrustServerCertificate=yes;",
-        autocommit=True,  
+        autocommit=True,  # BACKUP can't run inside a transaction
     )
     cur = conn.cursor()
+    # path inside the container, same folder as ./backups
     cur.execute(f"BACKUP DATABASE ZorgDB TO DISK = '{BACKUP_DIR_IN_CONTAINER}/{bak_name}' WITH CHECKSUM")
+    # read all progress messages so code only continues when the backup is done
     while cur.nextset():
         pass
     conn.close()
@@ -42,14 +45,15 @@ def upload(bak_path, bak_name):
     try:
         container.create_container()
     except ResourceExistsError:
-        pass 
+        pass  # container already exists, fine
 
     with open(bak_path, "rb") as f:
-        container.upload_blob(name=bak_name, data=f, overwrite=False) 
+        container.upload_blob(name=bak_name, data=f, overwrite=False)  # Not replacing an old backup
 
 
 def main():
     load_dotenv()
+    # date and time in the name so file names never repeat
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     bak_name = f"ZorgDB_{timestamp}.bak"
     bak_path = os.path.join(BACKUP_DIR, bak_name)
@@ -60,7 +64,7 @@ def main():
         upload(bak_path, bak_name)
     except Exception as e:
         log.error("Backup FAILED: %s", e)
-        sys.exit(1)
+        sys.exit(1) 
 
     log.info("Backup finished: %s/%s, %d bytes", BLOB_CONTAINER, bak_name, size)
 

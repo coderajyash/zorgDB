@@ -17,6 +17,7 @@ COLUMNS = [
 HOSPITAL_TYPES = ["General hospital", "University hospital", "Clinic"]
 MAX_BIGINT = 2**63 - 1
 
+# only inserts the row if this subtraject_id isn't in the table yet
 INSERT_ROW = """
 INSERT INTO dbo.Subtrajecten (
     subtraject_id, patient_pseudo_id, patient_leeftijd, patient_geslacht,
@@ -26,7 +27,7 @@ INSERT INTO dbo.Subtrajecten (
 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Subtrajecten WHERE subtraject_id = ?)
 """
-
+# inserts a row into the reject table with the reason why it was rejected
 INSERT_REJECT = """
 INSERT INTO dbo.Subtrajecten_Rejected (source_file, line_number, raw_line, reason)
 VALUES (?, ?, ?, ?)
@@ -43,6 +44,8 @@ def connect():
         "TrustServerCertificate=yes;"
     )
     return pyodbc.connect(conn_str)
+
+# must be YYYY-MM-DD and a real date (eg: no 30 Feb)
 def is_date(text):
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
         return False
@@ -52,15 +55,16 @@ def is_date(text):
     except ValueError:
         return False
 
-
+# returns a list of problems, empty list = valid row
 def check_row(row):
     errors = []
     for col in COLUMNS:
         if row[col] == "":
             errors.append(f"{col} is empty")
+    # stop here if something is empty, the other checks would fail anyway (eg: regex on empty string)
     if errors:
         return errors
-
+    # check each column's format and value range against the requirements in the column constraionts
     if not re.fullmatch(r"[0-9]+", row["subtraject_id"]) or int(row["subtraject_id"]) > MAX_BIGINT:
         errors.append("subtraject_id is not a valid whole number")
     if not re.fullmatch(r"P[0-9]{7}", row["patient_pseudo_id"]):
@@ -116,6 +120,7 @@ def main():
 
         for values in reader:
             line_number = reader.line_num
+            # skip empty lines
             if not any(value.strip() for value in values):
                 continue
 
@@ -130,7 +135,7 @@ def main():
                 bad_rows.append((line_number, raw_line, "; ".join(errors)))
             else:
                 good_rows.append((line_number, raw_line, row))
-
+    # same ID twice with different data: can't tell which is right, so reject both
     id_counts = Counter(row["subtraject_id"] for _, _, row in good_rows)
     rows_to_load = []
     for line_number, raw_line, row in good_rows:
@@ -141,7 +146,7 @@ def main():
 
     conn = connect()
     cursor = conn.cursor()
-
+    # insert the valid rows into the table, and the rejected rows into the reject table
     inserted = 0
     for row in rows_to_load:
         values = [row[col] for col in COLUMNS] + [file_name, row["subtraject_id"]]
