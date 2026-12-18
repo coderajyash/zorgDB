@@ -5,6 +5,9 @@ import sys
 from collections import Counter
 from datetime import datetime
 
+from dotenv import load_dotenv
+import pyodbc
+
 
 COLUMNS = [
     "subtraject_id", "patient_pseudo_id", "patient_leeftijd", "patient_geslacht", "agb_code", "zorginstelling", "zorginstelling_city", "zorginstelling_type",
@@ -14,7 +17,32 @@ COLUMNS = [
 HOSPITAL_TYPES = ["General hospital", "University hospital", "Clinic"]
 MAX_BIGINT = 2**63 - 1
 
+INSERT_ROW = """
+INSERT INTO dbo.Subtrajecten (
+    subtraject_id, patient_pseudo_id, patient_leeftijd, patient_geslacht,
+    agb_code, zorginstelling, zorginstelling_city, zorginstelling_type,
+    specialisme_code, diagnose_code, zorgproduct_code,
+    begindatum, einddatum, declaratiebedrag, source_file)
+SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+WHERE NOT EXISTS (SELECT 1 FROM dbo.Subtrajecten WHERE subtraject_id = ?)
+"""
 
+INSERT_REJECT = """
+INSERT INTO dbo.Subtrajecten_Rejected (source_file, line_number, raw_line, reason)
+VALUES (?, ?, ?, ?)
+"""
+
+def connect():
+    load_dotenv()
+    conn_str = (
+        "DRIVER={ODBC Driver 18 for SQL Server};"
+        f"SERVER={os.getenv('SQL_SERVER')};"
+        "DATABASE=ZorgDB;"
+        "UID=sa;"
+        f"PWD={os.getenv('SA_PASSWORD')};"
+        "TrustServerCertificate=yes;"
+    )
+    return pyodbc.connect(conn_str)
 def is_date(text):
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
         return False
@@ -78,7 +106,7 @@ def main():
     path = sys.argv[1]
     good_rows = [] 
     bad_rows = []    
-
+    file_name = os.path.basename(path)
     with open(path, newline="", encoding="utf-8-sig") as f:
         reader = csv.reader(f)
         header = [name.replace("\\", "").strip() for name in next(reader)]
@@ -110,6 +138,22 @@ def main():
             bad_rows.append((line_number, raw_line, "subtraject_id appears more than once in the file"))
         else:
             rows_to_load.append(row)
+
+    conn = connect()
+    cursor = conn.cursor()
+
+    inserted = 0
+    for row in rows_to_load:
+        values = [row[col] for col in COLUMNS] + [file_name, row["subtraject_id"]]
+        cursor.execute(INSERT_ROW, values)
+        inserted += cursor.rowcount   # 1 if inserted, 0 if the ID was already in the table
+
+    for line_number, raw_line, reason in bad_rows:
+        cursor.execute(INSERT_REJECT, file_name, line_number, raw_line, reason)
+
+    conn.commit()   # rows and rejects are saved together, or not at all
+    conn.close()
+
 
     print(f"Valid rows: {len(rows_to_load)}")
     print(f"Rejected: {len(bad_rows)}")
