@@ -1,0 +1,23 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04   
+    container_name: sqlserver
+    platform: linux/amd64            
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD}  
+    ports:
+      - "127.0.0.1:1433:1433"            
+    volumes:
+      - sqldata:/var/opt/mssql         
+      - ./backups:/var/opt/mssql/backup   
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.38.0   
+    container_name: azurite
+    command: azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+    ports:
+      - "127.0.0.1:10000:10000"          
+
+volumes:
+  sqldata:
