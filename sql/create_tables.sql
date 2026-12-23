@@ -31,6 +31,10 @@ CREATE TABLE dbo.Subtrajecten (
 );
 GO
 
+IF COL_LENGTH('dbo.Subtrajecten', 'updated_at') IS NULL
+    ALTER TABLE dbo.Subtrajecten ADD updated_at DATETIME2 NULL;
+GO
+
 
 -- The rejected table is created to store any rejected rows along with the reason for rejection.
 IF OBJECT_ID('dbo.Subtrajecten_Rejected') IS NULL

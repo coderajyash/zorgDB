@@ -8,7 +8,6 @@ from datetime import datetime
 from dotenv import load_dotenv
 import pyodbc
 
-
 COLUMNS = [
     "subtraject_id", "patient_pseudo_id", "patient_leeftijd", "patient_geslacht", "agb_code", "zorginstelling", "zorginstelling_city", "zorginstelling_type",
     "specialisme_code", "diagnose_code", "zorgproduct_code", "begindatum", "einddatum", "declaratiebedrag",
@@ -17,16 +16,43 @@ COLUMNS = [
 HOSPITAL_TYPES = ["General hospital", "University hospital", "Clinic"]
 MAX_BIGINT = 2**63 - 1
 
-# only inserts the row if this subtraject_id isn't in the table yet
+FIND_ROW = "SELECT 1 FROM dbo.Subtrajecten WHERE subtraject_id = ?"
+
+# inserts a new row
 INSERT_ROW = """
 INSERT INTO dbo.Subtrajecten (
     subtraject_id, patient_pseudo_id, patient_leeftijd, patient_geslacht,
     agb_code, zorginstelling, zorginstelling_city, zorginstelling_type,
     specialisme_code, diagnose_code, zorgproduct_code,
     begindatum, einddatum, declaratiebedrag, source_file)
-SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-WHERE NOT EXISTS (SELECT 1 FROM dbo.Subtrajecten WHERE subtraject_id = ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
+# updates an existing row if any of the values are different, otherwise does nothing
+UPDATE_ROW = """
+UPDATE t
+SET t.patient_pseudo_id = s.patient_pseudo_id, t.patient_leeftijd = s.patient_leeftijd,
+    t.patient_geslacht = s.patient_geslacht, t.agb_code = s.agb_code,
+    t.zorginstelling = s.zorginstelling, t.zorginstelling_city = s.zorginstelling_city,
+    t.zorginstelling_type = s.zorginstelling_type, t.specialisme_code = s.specialisme_code,
+    t.diagnose_code = s.diagnose_code, t.zorgproduct_code = s.zorgproduct_code,
+    t.begindatum = s.begindatum, t.einddatum = s.einddatum,
+    t.declaratiebedrag = s.declaratiebedrag, t.source_file = s.source_file,
+    t.updated_at = SYSUTCDATETIME()
+FROM dbo.Subtrajecten AS t
+JOIN (SELECT ? AS subtraject_id, ? AS patient_pseudo_id, ? AS patient_leeftijd, ? AS patient_geslacht,
+             ? AS agb_code, ? AS zorginstelling, ? AS zorginstelling_city, ? AS zorginstelling_type,
+             ? AS specialisme_code, ? AS diagnose_code, ? AS zorgproduct_code,
+             ? AS begindatum, ? AS einddatum, ? AS declaratiebedrag, ? AS source_file) AS s
+    ON t.subtraject_id = s.subtraject_id
+WHERE t.patient_pseudo_id <> s.patient_pseudo_id OR t.patient_leeftijd <> s.patient_leeftijd
+   OR t.patient_geslacht <> s.patient_geslacht OR t.agb_code <> s.agb_code
+   OR t.zorginstelling <> s.zorginstelling OR t.zorginstelling_city <> s.zorginstelling_city
+   OR t.zorginstelling_type <> s.zorginstelling_type OR t.specialisme_code <> s.specialisme_code
+   OR t.diagnose_code <> s.diagnose_code OR t.zorgproduct_code <> s.zorgproduct_code
+   OR t.begindatum <> s.begindatum OR t.einddatum <> s.einddatum
+   OR t.declaratiebedrag <> s.declaratiebedrag
+"""
+
 # inserts a row into the reject table with the reason why it was rejected
 INSERT_REJECT = """
 INSERT INTO dbo.Subtrajecten_Rejected (source_file, line_number, raw_line, reason)
@@ -87,7 +113,6 @@ def check_row(row):
         errors.append("diagnose_code is longer than 4 characters")
     if not re.fullmatch(r"[0-9]{9}", row["zorgproduct_code"]):
         errors.append("zorgproduct_code must be 9 digits")
-
     begin_date = is_date(row["begindatum"])
     end_date = is_date(row["einddatum"])
     if not begin_date:
@@ -96,12 +121,9 @@ def check_row(row):
         errors.append("einddatum is not a valid YYYY-MM-DD date")
     if begin_date and end_date and row["einddatum"] < row["begindatum"]:
         errors.append("einddatum is before begindatum")
-
     if not re.fullmatch(r"[0-9]{1,8}(\.[0-9]{1,2})?", row["declaratiebedrag"]):
         errors.append("declaratiebedrag must be 0 or more with a dot as decimal separator")
-
     return errors
-
 
 def main():
     if len(sys.argv) != 2:
@@ -147,11 +169,19 @@ def main():
     conn = connect()
     cursor = conn.cursor()
     # insert the valid rows into the table, and the rejected rows into the reject table
-    inserted = 0
+    inserted = updated = unchanged = 0
     for row in rows_to_load:
-        values = [row[col] for col in COLUMNS] + [file_name, row["subtraject_id"]]
-        cursor.execute(INSERT_ROW, values)
-        inserted += cursor.rowcount   # 1 if inserted, 0 if the ID was already in the table
+        values = [row[col] for col in COLUMNS] + [file_name] 
+        cursor.execute(FIND_ROW, row["subtraject_id"])
+        if cursor.fetchone() is None:
+            cursor.execute(INSERT_ROW, values)
+            inserted += 1
+        else:
+            cursor.execute(UPDATE_ROW, values)
+            if cursor.rowcount == 1:   # 1 if a value changed, 0 if the row was already the same
+                updated += 1
+            else:
+                unchanged += 1
 
     for line_number, raw_line, reason in bad_rows:
         cursor.execute(INSERT_REJECT, file_name, line_number, raw_line, reason)
@@ -160,7 +190,7 @@ def main():
     conn.close()
 
 
-    print(f"Valid rows: {len(rows_to_load)}")
+    print(f"Valid rows: {len(rows_to_load)} (inserted: {inserted}, updated: {updated}, unchanged: {unchanged})")
     print(f"Rejected: {len(bad_rows)}")
     for line_number, _, reason in sorted(bad_rows):
         print(f"line {line_number}: {reason}")

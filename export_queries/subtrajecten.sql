@@ -1,0 +1,1 @@
+SELECT * FROM dbo.Subtrajecten ORDER BY subtraject_id;

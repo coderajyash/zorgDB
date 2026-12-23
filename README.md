@@ -44,7 +44,7 @@ container and logs start, end and size to backup.log. It exits with code 1 if an
 ## Assumptions
 
 - ID 100003 appears twice with different data, so both rows are rejected.
-- A row whose ID is already in the table is skipped, not updated.
+- - A row whose ID is already in the table is updated if any value differs, and left as it is otherwise. An update must pass the same checks as a new row; a rejected row never changes the table. The latest file loaded wins.
 - Future dates are accepted; the brief has no rule against them.
 - Empty lines are skipped and the backslashes in the CSV header are removed.
 
